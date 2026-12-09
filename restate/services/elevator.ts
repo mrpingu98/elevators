@@ -51,9 +51,10 @@ export const elevator = restate.object({
             const currentFloor = (await ctx.get('currentFloor'))!
             return {
                 id: ctx.key,
-                currentFloor,
+                currentFloor: currentFloor,
             }
         }),
+        //could probably just have on buttonRequest to use for both floor and elevator buttons as its the same logic 
         floorButtonRequest: restate.createObjectHandler({
             input: restate.serde.schema(z.object({
                 requestFloor: z.number()
@@ -63,12 +64,12 @@ export const elevator = restate.object({
             ctx.set("requestFloor", req.requestFloor)
 
             if (currentFloor === req.requestFloor) {
-                return 'Elevator not called, already on requested floor'
+                return `Elevator ${ctx.key} not called, already on requested floor`
             }
 
             if (currentFloor !== req.requestFloor) {
                 ctx.set("currentFloor", req.requestFloor)
-                return `Elevator called to ${req.requestFloor}`
+                return `Elevator ${ctx.key} called to ${req.requestFloor}`
             }
         }),
         elevatorButtonRequest: restate.createObjectHandler({
@@ -90,6 +91,17 @@ export const elevator = restate.object({
         }), 
     },
 })
+
+
+
+
+//get all the elevators in the building, and give me their currentFloor state. 
+//for each elevator, how many floors away are they from this floor? 
+//Whichever is the closest, call to this floor 
+//If two elevators are the same number of floors apart, then choose whichever the first elevator is to be analysed 
+
+
+
 
 type BuildingState = {
     floorCount: number
@@ -126,6 +138,45 @@ export const building = restate.object({
                 floorCount,
                 elevators,
             }
+        }),
+        floorCall: restate.createObjectHandler({
+            input: restate.serde.schema(z.object({
+                requestFloor: z.number()
+            })),
+        }, async (ctx: restate.ObjectContext<BuildingState>, req) => {
+            const elevatorIds = (await ctx.get('elevatorIds'))!
+            const elevators = []
+            let closestElevator = undefined
+            const floorsAway = (currentFloor: number) => {Math.abs(req.requestFloor - currentFloor)}
+
+            for (const elevatorId of elevatorIds) {
+                const elevatorState = await ctx.objectClient(elevator, elevatorId).snapshot()
+                elevators.push(elevatorState)
+            }
+
+            for (const elevatorId of elevatorIds) {
+
+                const currentElevator = await ctx.objectClient(elevator, elevatorId).snapshot()
+
+                if (currentElevator.currentFloor === req.requestFloor) {
+                    return "There is already an elevator on the requested floor"
+                }
+
+                if (closestElevator === undefined) {
+                    closestElevator = currentElevator
+                    continue
+                }
+
+                if (floorsAway(currentElevator.currentFloor) < floorsAway(closestElevator.currentFloor)) {
+                    closestElevator = currentElevator
+                }
+            }
+
+            if (closestElevator !== undefined) {
+                return await ctx.objectClient(elevator, closestElevator.id).floorButtonRequest({requestFloor: req.requestFloor})
+            }
+
+            return "nothing called"
         }),
     },
 })
